@@ -2,7 +2,7 @@
 
 ## Milestones
 
-- [ ] Specify journal format and state machine; implement validated enqueue/idempotency, exclusive directory lock, append/fsync and replay with torn-tail/corruption tests and CLI round trips.
+- [x] Specify journal format and state machine; implement validated enqueue/idempotency, exclusive directory lock, append/fsync and replay with torn-tail/corruption tests and CLI round trips.
 - [ ] Implement deterministic claim leases, expiry, acknowledgment tokens, retry/attempt caps and dead-letter inspection; independent state-model tests and stale-token/failure boundaries.
 - [ ] Implement atomic snapshot compaction and recovery across replacement boundaries; subprocess crash/restart and injected write/fsync/replace failure tests; document durability and platform limits.
 - [ ] Publish dependency-free restart/lease demo, retained exact outputs, architecture and reproducible bounded journal replay/compaction measurements; complete evidence-backed v1.0.0 review.
@@ -14,3 +14,27 @@
 - Crash/restart tests verify successful durable operations survive restart and compaction; incomplete final records handled safely while interior corruption is rejected without silently losing records.
 - Fresh-checkout dependency-free CLI demo reproduces retained outputs for lease expiry, restart, stale acknowledgment rejection and dead letters; architecture/setup reviewed and zero release blockers.
 - Retain reproducible journal replay/compaction measurements and environment details with explicit limits, no unmeasured performance claims; controller validates merged release tree and unused v1.0.0 tag.
+
+## Milestone 1 acceptance evidence
+
+- `leasequeue/storage.py` defines version-1 checksummed enqueue records, strict
+  contiguous replay, bounded payload/record input, exclusive `flock`, complete
+  append writes and fsync-before-success; idempotent retries append nothing.
+- `tests/test_storage.py` checks restart, ID conflicts, aliases, input boundaries,
+  locking, torn-tail truncation before append and complete-record rejection.
+- `tests/test_recovery.py` independently constructs record fixtures and checks
+  version/sequence/checksum/schema failures, bounded reads, short/partial writes,
+  uncertain fsync reconciliation, poisoned handles, lock cleanup and abrupt exit.
+- `tests/test_cli.py` covers subprocess round trips, stdin, duplicate/conflicting
+  IDs, corruption, invalid input and interprocess lock exclusion.
+- README quickstart and ARCHITECTURE.md specify state, format, durability, error
+  exits, memory/journal growth and platform limits. Controller offline tests and
+  required CI gate publication; no measured performance or power-loss claim.
+
+## Remaining work and release blockers
+
+Milestones 2-4 remain: leases/expiry/current acknowledgment tokens, attempts and
+retries/dead letters with independent state-model tests; compaction and crash
+boundaries; complete lease/restart demo and retained replay/compaction measurements.
+The enqueue-only CLI is usable for this milestone, not a production worker queue.
+No release readiness or v1.0.0 evidence is asserted.
