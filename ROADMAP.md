@@ -3,7 +3,7 @@
 ## Milestones
 
 - [x] Specify journal format and state machine; implement validated enqueue/idempotency, exclusive directory lock, append/fsync and replay with torn-tail/corruption tests and CLI round trips.
-- [ ] Implement deterministic claim leases, expiry, acknowledgment tokens, retry/attempt caps and dead-letter inspection; independent state-model tests and stale-token/failure boundaries.
+- [x] Implement deterministic claim leases, expiry, acknowledgment tokens, retry/attempt caps and dead-letter inspection; independent state-model tests and stale-token/failure boundaries.
 - [ ] Implement atomic snapshot compaction and recovery across replacement boundaries; subprocess crash/restart and injected write/fsync/replace failure tests; document durability and platform limits.
 - [ ] Publish dependency-free restart/lease demo, retained exact outputs, architecture and reproducible bounded journal replay/compaction measurements; complete evidence-backed v1.0.0 review.
 
@@ -31,10 +31,29 @@
   exits, memory/journal growth and platform limits. Controller offline tests and
   required CI gate publication; no measured performance or power-loss claim.
 
+## Milestone 2 acceptance evidence
+
+- `leasequeue/delivery.py` separates pure transition validation from durable
+  application: FIFO claims, exact-expiry fencing, monotonically recorded caller
+  time, queue-local sequence tokens, current-token ack/retry and caps/dead state.
+- `leasequeue/storage.py` journals/fsyncs all transitions before memory changes,
+  validates semantic replay and legacy enqueue compatibility, preserves enqueue
+  idempotency in terminal states, and exposes detailed jobs/dead-letter snapshots.
+- `tests/test_delivery.py` checks pure preparation, exact boundaries, invalid
+  transitions, selection and caps. `tests/test_leases.py` compares 24 seeded
+  100-operation traces with an independent state model and repeated reopenings;
+  checks stale/wrong tokens, fsync uncertainty on claim/ack/retry, partial claim
+  recovery, strict forged-event rejection and abrupt exit after durable ack.
+- `tests/test_lease_cli.py` exercises expiry/reclaim, stale ack rejection, durable
+  ack, explicit final retry/dead-letter inspection and invalid CLI inputs across
+  subprocesses. README and architecture document time, token, retry and failure
+  semantics. Controller offline tests and required CI gate publication.
+
 ## Remaining work and release blockers
 
-Milestones 2-4 remain: leases/expiry/current acknowledgment tokens, attempts and
-retries/dead letters with independent state-model tests; compaction and crash
-boundaries; complete lease/restart demo and retained replay/compaction measurements.
-The enqueue-only CLI is usable for this milestone, not a production worker queue.
-No release readiness or v1.0.0 evidence is asserted.
+Milestones 3-4 remain: atomic compaction with snapshot/journal replacement and
+crash/fault boundaries; a complete dependency-free lease/restart demo, retained
+outputs and reproducible replay/compaction measurements. Journal growth, total
+jobs and in-memory state remain unbounded; inspection/replay and lease selection
+scan state. No release readiness, power-loss simulation or v1.0.0 evidence is
+asserted. No protocol for concurrent workers or external exactly-once effects.
