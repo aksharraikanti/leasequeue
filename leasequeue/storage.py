@@ -1,4 +1,4 @@
-"""Versioned enqueue journal. Local filesystems on macOS/Linux only."""
+"""Versioned durable queue journal. Local filesystems on macOS/Linux only."""
 
 import copy
 import fcntl
@@ -8,14 +8,12 @@ import math
 import os
 from pathlib import Path
 
+from leasequeue.delivery import DEFAULT_ATTEMPTS, MAX_ATTEMPTS, DeliveryState, QueueError, integer
+
 
 MAX_PAYLOAD_BYTES = 65536
 MAX_RECORD_BYTES = 131072
 MAX_DEPTH = 32
-
-
-class QueueError(Exception):
-    """Invalid input, conflicting ID, corrupt journal or unavailable queue."""
 
 
 class DurabilityError(QueueError):
@@ -82,9 +80,8 @@ def _validated(job_id, payload):
     return encoded
 
 
-def _record(sequence, job_id, payload):
-    body = {"v": 1, "seq": sequence,
-            "event": {"type": "enqueue", "id": job_id, "payload": payload}}
+def _record(sequence, event):
+    body = {"v": 1, "seq": sequence, "event": event}
     envelope = dict(body, checksum=hashlib.sha256(_canonical(body)).hexdigest())
     return _canonical(envelope) + b"\n"
 
@@ -98,7 +95,7 @@ def _sync_directory(path):
 
 
 class Queue:
-    """Own a directory until close; successful enqueue follows journal fsync."""
+    """Own a directory until close; successful mutations follow journal fsync."""
 
     def __init__(self, directory):
         self.directory = Path(directory)
@@ -106,6 +103,7 @@ class Queue:
         self._file = None
         self._poisoned = False
         self._jobs = {}
+        self._delivery = DeliveryState()
         self.sequence = 0
         try:
             try:
@@ -158,13 +156,8 @@ class Queue:
                 if entry["checksum"] != expected:
                     raise QueueError("journal checksum mismatch")
                 event = entry["event"]
-                if (type(event) is not dict or set(event) != {"type", "id", "payload"}
-                        or event["type"] != "enqueue"):
-                    raise QueueError("unsupported journal event")
-                _validated(event["id"], event["payload"])
-                if event["id"] in self._jobs:
-                    raise QueueError("duplicate enqueue in journal")
-                self._jobs[event["id"]] = event["payload"]
+                prepared = self._prepare(event, entry["seq"])
+                self._apply(event, prepared)
                 self.sequence = entry["seq"]
             except (ValueError, UnicodeError, RecursionError) as exc:
                 raise QueueError("invalid journal record") from exc
@@ -178,17 +171,31 @@ class Queue:
         if self._poisoned:
             raise DurabilityError("queue outcome uncertain; close and reopen")
 
-    def enqueue(self, job_id, payload):
-        """Return True for a new durable job, False for identical ID/payload."""
-        self._check_open()
-        encoded = _validated(job_id, payload)
-        if job_id in self._jobs:
-            if _canonical(self._jobs[job_id]) == encoded:
-                return False
-            raise QueueError("job ID already has a different payload")
-        # Own the value; callers cannot change durable state through aliases.
-        owned = parse_json(encoded)
-        record = _record(self.sequence + 1, job_id, owned)
+    def _prepare(self, event, sequence):
+        if type(event) is not dict:
+            raise QueueError("invalid journal event")
+        if event.get("type") == "enqueue":
+            if set(event) not in ({"type", "id", "payload"},
+                                  {"type", "id", "payload", "max_attempts"}):
+                raise QueueError("invalid enqueue event fields")
+            _validated(event["id"], event["payload"])
+            cap = event.get("max_attempts", DEFAULT_ATTEMPTS)
+            integer(cap, "max_attempts", 1, MAX_ATTEMPTS)
+            if event["id"] in self._jobs:
+                raise QueueError("duplicate enqueue in journal")
+            return cap
+        return self._delivery.prepare(event, sequence)
+
+    def _apply(self, event, prepared):
+        if event["type"] == "enqueue":
+            self._jobs[event["id"]] = event["payload"]
+            self._delivery.add(event["id"], prepared)
+        else:
+            self._delivery.commit(prepared)
+
+    def _append(self, event):
+        prepared = self._prepare(event, self.sequence + 1)
+        record = _record(self.sequence + 1, event)
         if len(record) > MAX_RECORD_BYTES:
             raise QueueError("journal record exceeds maximum size")
         try:
@@ -201,16 +208,65 @@ class Queue:
             os.fsync(self._file.fileno())
         except OSError as exc:
             self._poisoned = True
-            raise DurabilityError("enqueue outcome uncertain; close and reopen") from exc
-        self._jobs[job_id] = owned
+            raise DurabilityError(event["type"] + " outcome uncertain; close and reopen") from exc
+        self._apply(event, prepared)
         self.sequence += 1
+
+    def enqueue(self, job_id, payload, max_attempts=DEFAULT_ATTEMPTS):
+        """Return False for identical ID/payload/cap, regardless of delivery state."""
+        self._check_open()
+        encoded = _validated(job_id, payload)
+        integer(max_attempts, "max_attempts", 1, MAX_ATTEMPTS)
+        if job_id in self._jobs:
+            if (_canonical(self._jobs[job_id]) == encoded
+                    and self._delivery.jobs[job_id]["max_attempts"] == max_attempts):
+                return False
+            raise QueueError("job ID already has a different payload or attempt cap")
+        owned = parse_json(encoded)
+        self._append({"type": "enqueue", "id": job_id, "payload": owned,
+                      "max_attempts": max_attempts})
         return True
 
-    def jobs(self):
-        """Return insertion-ordered ready jobs as independent JSON values."""
+    def claim(self, now, lease_seconds):
+        """Expire leases and durably claim the oldest eligible job, or return None."""
         self._check_open()
-        return [{"id": job_id, "payload": copy.deepcopy(payload), "state": "ready"}
-                for job_id, payload in self._jobs.items()]
+        event = self._delivery.claim_event(now, lease_seconds, self.sequence + 1)
+        self._append(event)
+        if event["id"] is None:
+            return None
+        job_id = event["id"]
+        return dict(id=job_id, payload=copy.deepcopy(self._jobs[job_id]),
+                    **self._delivery.jobs[job_id])
+
+    def ack(self, job_id, token, now):
+        """Durably finish an unexpired current delivery; repeated ack is stale."""
+        self._check_open()
+        self._append({"type": "ack", "id": job_id, "token": token, "now": now})
+
+    def retry(self, job_id, token, now):
+        """Release a current delivery to ready, or dead if its cap was reached."""
+        self._check_open()
+        self._append({"type": "retry", "id": job_id, "token": token, "now": now})
+
+    @property
+    def clock(self):
+        self._check_open()
+        return self._delivery.now
+
+    def jobs(self, details=False):
+        """Return insertion-ordered snapshots; listing never advances time."""
+        self._check_open()
+        result = []
+        for job_id, payload in self._jobs.items():
+            delivery = self._delivery.jobs[job_id]
+            job = {"id": job_id, "payload": copy.deepcopy(payload), "state": delivery["state"]}
+            if details:
+                job.update(delivery)
+            result.append(job)
+        return result
+
+    def dead_letters(self):
+        return [job for job in self.jobs(details=True) if job["state"] == "dead"]
 
     def close(self):
         try:
