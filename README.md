@@ -1,9 +1,10 @@
 # LeaseQueue
 
 A Python 3.9+ standard-library local durable job queue for macOS and Linux.
-Milestone 1 provides durable enqueue, idempotent caller IDs, strict journal
-replay and exclusive directory ownership. Leases, acknowledgment, retries,
-dead letters and compaction are planned; this is not a released worker queue.
+Milestones 1-2 provide durable idempotent enqueue, strict journal replay,
+exclusive directory ownership, deterministic leases, acknowledgment, bounded
+retries and dead letters. Compaction and the release demo/measurements remain
+planned; this is an unreleased local worker queue.
 
 From a fresh checkout, with Python available and no dependency installation:
 
@@ -20,7 +21,7 @@ The first enqueue prints `{"created": true, "id": "job-1"}`. The second
 prints `{"created": false, "id": "job-1"}` and appends nothing. `list` prints
 sequence 1 and one ready job with the original payload. Each invocation opens
 and replays the queue, so this example includes process restarts. Existing IDs
-with different canonical JSON payloads fail. IDs preserve insertion order.
+with different canonical JSON payloads or attempt caps fail. IDs preserve insertion order.
 
 Use `-` as the payload argument to read at most 131,072 bytes from stdin.
 Payloads must be JSON objects, at most 65,536 bytes in canonical UTF-8 form,
@@ -30,9 +31,11 @@ U+0020. The queue directory is created if needed; its parent must already exist.
 
 All commands print one JSON object on success. Exit 0 means success; exit 2
 means invalid input, a lock conflict, corrupt data or an open/recovery error;
-exit 3 means an enqueue write/fsync failed and its durable outcome is uncertain.
+exit 3 means a mutation write/fsync failed and its durable outcome is uncertain.
 Errors go to stderr without a success object. After an I/O failure, reopen and
-retry the original ID and identical payload. A complete prior record may exist.
+reconcile the durable state with `list --details`. A complete prior record may
+exist. Enqueue can be retried with the original ID, identical payload and cap;
+claim/ack/retry require inspecting the recovered state before deciding what to do.
 The library is available as `from leasequeue.storage import Queue, QueueError`.
 Use `with Queue(path) as queue`, `queue.enqueue(id, payload)` and `queue.jobs()`.
 
@@ -50,5 +53,58 @@ short/partial writes, fsync uncertainty, strict replay, process exit/restart,
 lock exclusion and CLI errors. They do not simulate hardware power loss.
 Journal growth and in-memory job count remain unbounded in this milestone.
 No network service, concurrent workers, replication, encryption or external
-dependencies are in scope. Future delivery is at least once; no exactly-once
+dependencies are in scope. Delivery is at least once; no exactly-once
 side-effect guarantee is claimed.
+
+## Leases and worker operations
+
+On a fresh queue the following deterministic example delivers a job twice,
+rejects its old token and durably acknowledges the second delivery:
+
+```sh
+python3 -m leasequeue enqueue ./workers task '{"work":1}' --max-attempts 2
+python3 -m leasequeue claim ./workers --now 10 --lease-seconds 5
+# job.token is lease:2; attempt 1 expires at 15
+python3 -m leasequeue claim ./workers --now 15 --lease-seconds 5
+# job.token is lease:3; attempt 2 expires at 20
+python3 -m leasequeue ack ./workers task lease:2 --now 15
+# expected exit 2: stale token, no journal change
+python3 -m leasequeue ack ./workers task lease:3 --now 16
+python3 -m leasequeue list ./workers --details
+python3 -m leasequeue claim ./workers --now 20 --lease-seconds 5
+# job is null; the acknowledged task is never delivered again
+```
+
+Use the token returned by your actual claim; the numbers above assume a fresh
+queue. `claim` returns `{"sequence": N, "job": null}` when nothing is eligible;
+otherwise `job` contains id, payload, state, attempts, max_attempts, token and
+expires_at. Every successful claim appends a record, including an empty claim.
+`ack DIRECTORY ID TOKEN --now N` marks a current unexpired delivery done.
+`retry DIRECTORY ID TOKEN --now N` releases it to ready, or dead on its final
+attempt. Both return id and sequence; repeated calls with a consumed token fail.
+
+Each enqueue fixes an attempt cap (default 3, range 1-1000). Attempts count
+claims, including deliveries lost to a crash. At exact expiry (`now >= expires_at`)
+ack/retry fail. The next claim sweeps all expired leases to ready/dead before
+selecting the oldest eligible enqueue. It counts a new attempt and replaces the
+token. A final expired or explicitly retried delivery becomes a dead letter.
+`dead DIRECTORY` returns detailed dead jobs, sequence and the durable clock.
+`list --details` includes delivery metadata for all states; plain list keeps the
+original id/payload/state shape. Returned values are copies. Listing is read-only
+and does not advance time or expire leases.
+
+Library calls are `queue.enqueue(id, payload, max_attempts=3)`,
+`queue.claim(now, lease_seconds)`, `queue.ack(id, token, now)`,
+`queue.retry(id, token, now)`, `queue.jobs(details=True)` and
+`queue.dead_letters()`. A claim returns the same job shape as the CLI; ack/retry
+return None. `queue.clock` is the greatest successfully recorded operation time.
+Time must be a nonnegative integer at least that clock, bounded by 2**63-1;
+lease duration is a positive integer whose sum with now fits that bound.
+No wall clock is read. All callers must coordinate one monotonic time domain;
+clock rollback and real distributed clocks are outside this contract.
+
+Enqueue remains idempotent even after done/dead and cannot reset attempts.
+Tokens are queue-local journal sequence identifiers, not authentication secrets.
+A lease serializes queue state, not external side effects: an expired worker can
+still act outside the queue. A crash between a side effect and acknowledgment
+can cause the effect again. Consumers must handle duplicate effects themselves.
