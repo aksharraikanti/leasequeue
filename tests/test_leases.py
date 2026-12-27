@@ -229,6 +229,11 @@ os._exit(23)
                             self.assertEqual(q.sequence, sequence)
                     self.assertEqual(q.jobs(details=True), model, (seed, step, action))
                     self.assertEqual(q.dead_letters(), [j for j in model if j["state"] == "dead"])
+                    if step % 7 == 0:
+                        sequence, clock = q.sequence, q.clock
+                        q.compact()
+                        self.assertEqual((q.sequence, q.clock), (sequence, clock))
+                        self.assertEqual(q.jobs(details=True), model)
                     if step % 11 == 0:
                         q.close()
                         q = Queue(path)
