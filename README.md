@@ -1,10 +1,10 @@
 # LeaseQueue
 
 A Python 3.9+ standard-library local durable job queue for macOS and Linux.
-Milestones 1-2 provide durable idempotent enqueue, strict journal replay,
+Milestones 1-3 provide durable idempotent enqueue, strict journal replay,
 exclusive directory ownership, deterministic leases, acknowledgment, bounded
-retries and dead letters. Compaction and the release demo/measurements remain
-planned; this is an unreleased local worker queue.
+retries, dead letters and atomic snapshot compaction. The release demo and
+measurements remain planned; this is an unreleased local worker queue.
 
 From a fresh checkout, with Python available and no dependency installation:
 
@@ -51,7 +51,8 @@ failure contract and platform limitations, and [ROADMAP.md](ROADMAP.md) for
 remaining acceptance criteria. Tests cover deterministic input boundaries,
 short/partial writes, fsync uncertainty, strict replay, process exit/restart,
 lock exclusion and CLI errors. They do not simulate hardware power loss.
-Journal growth and in-memory job count remain unbounded in this milestone.
+Total job count and memory remain unbounded; compact explicitly to discard
+transition history while retaining every job ID.
 No network service, concurrent workers, replication, encryption or external
 dependencies are in scope. Delivery is at least once; no exactly-once
 side-effect guarantee is claimed.
@@ -108,3 +109,33 @@ Tokens are queue-local journal sequence identifiers, not authentication secrets.
 A lease serializes queue state, not external side effects: an expired worker can
 still act outside the queue. A crash between a side effect and acknowledgment
 can cause the effect again. Consumers must handle duplicate effects themselves.
+
+## Compacting a queue
+
+```sh
+python3 -m leasequeue compact ./workers
+python3 -m leasequeue list ./workers --details
+```
+
+`compact DIRECTORY` (or `queue.compact()`) returns after the replacement file
+and directory are fsynced; the CLI prints the unchanged sequence. It retains
+insertion order, payloads, attempt caps/counts, states, current tokens, expiry,
+clock and global sequence. It never expires leases or deletes terminal IDs:
+done/dead jobs still enforce enqueue idempotency. New claims keep increasing
+tokens, and a current lease can still be acknowledged after compaction.
+
+Compaction writes bounded per-job snapshot records into a private temporary
+file in the queue directory, fsyncs it, atomically replaces `journal.jsonl`,
+then fsyncs the directory. Subsequent events append to the replacement file.
+It needs space for both files until replacement; it may make a small journal
+larger. Schedule it explicitly while holding the queue lock. It does not bound
+total jobs, memory, or the cost of scanning all jobs for leases.
+
+Exit 3 also covers compaction write/fsync/replace errors: close/reopen and
+reconcile. Recovery reads either the prior journal or the complete replacement;
+it never selects `.compact-*` leftovers from an interrupted process. After
+confirming no owner is active, those temporary files may be removed manually.
+Do not remove `lock` or `journal.jsonl`. A truncated snapshot is corruption and
+fails open; only an incomplete later event tail is discarded. Older releases
+without snapshot support reject compacted journals, so do not downgrade a
+compacted queue. See the architecture for exact format and platform limits.

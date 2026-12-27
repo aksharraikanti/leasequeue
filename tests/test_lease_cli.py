@@ -47,6 +47,20 @@ class LeaseCommandTests(unittest.TestCase):
         self.assertIsNone(self.run_cli("claim", "--now", 100, "--lease-seconds", 1)["job"])
         self.assertFalse(self.run_cli("enqueue", "a", '{"n":1}', "--max-attempts", 2)["created"])
 
+    def test_compaction_cli_preserves_restart_and_fences_old_token(self):
+        self.run_cli("enqueue", "x", '{}', "--max-attempts", 2)
+        first = self.run_cli("claim", "--now", 0, "--lease-seconds", 2)["job"]
+        before = self.run_cli("list", "--details")
+        self.assertEqual(self.run_cli("compact"), {"sequence": before["sequence"]})
+        self.assertEqual(self.run_cli("list", "--details"), before)
+        second = self.run_cli("claim", "--now", 2, "--lease-seconds", 2)["job"]
+        self.assertNotEqual(first["token"], second["token"])
+        self.run_cli("ack", "x", first["token"], "--now", 2, expected=2)
+        self.run_cli("ack", "x", second["token"], "--now", 3)
+        self.run_cli("compact")
+        self.assertFalse(self.run_cli("enqueue", "x", '{}', "--max-attempts", 2)["created"])
+        self.assertIsNone(self.run_cli("claim", "--now", 4, "--lease-seconds", 1)["job"])
+
     def test_missing_time_invalid_values_and_cap_conflict(self):
         self.run_cli("enqueue", "x", '{}')
         before = (self.path / "journal.jsonl").read_bytes()

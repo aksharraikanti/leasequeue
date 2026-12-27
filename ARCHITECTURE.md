@@ -1,12 +1,12 @@
 # Journal and durability contract
 
-Milestones 1-2 implement `absent -> ready -> leased -> done`, with expired
+Milestones 1-3 implement `absent -> ready -> leased -> done`, with expired
 or explicitly retried deliveries returning to ready or becoming dead at their
 attempt cap. Enqueue IDs retain immutable canonical JSON payloads and fixed
 attempt caps. Object key order is insignificant, array order and JSON number
 representations matter. Repeating the original enqueue is idempotent in every
 state; conflicting reuse errors. Lists are insertion ordered and return copies.
-Compaction remains unimplemented.
+Compaction checkpoints the complete state without resetting IDs or tokens.
 
 ## Ownership and files
 
@@ -50,7 +50,7 @@ maximum depth 32 (root depth zero) and at most 65,536 canonical UTF-8 bytes.
 Records including newline are bounded at 131,072 bytes. Replay reads at most
 one bounded record at a time, but retains every job in memory. Journal size,
 total job count, replay time and resident memory are not bounded in this
-milestone; compaction is planned. Do not use it as an unbounded service.
+implementation; explicit compaction discards transition history. Do not use it as an unbounded service.
 
 ## Success, uncertainty and recovery
 
@@ -78,7 +78,7 @@ external file mutation and power-loss simulation are outside current evidence.
 Tests exercise abrupt process exit, short/partial writes, uncertain fsync,
 torn tails, strict replay and lock release. They do not prove power-loss safety.
 Delivery is at least once: durable acknowledgment cannot make external
-side effects exactly once. Compaction and hardware power-loss evidence remain open.
+side effects exactly once. Hardware power-loss evidence remains outside scope.
 
 ## Deterministic time, delivery and fencing
 
@@ -110,3 +110,49 @@ successful acknowledgment. A successfully fsynced acknowledgment is terminal
 and survives the documented replay contract. Tests compare seeded operations
 with an independent materialized-expiry model through repeated reopenings and
 exercise fsync uncertainty for each event, torn claims and abrupt exit after ack.
+
+## Atomic snapshot compaction
+
+One atomic replacement commits the entire checkpoint, avoiding a two-file
+snapshot/journal generation race. `journal.jsonl` remains the only recovery
+source. A compacted journal begins with the literal ASCII line
+`LEASEQUEUE SNAPSHOT 1\n`, then a normal checksummed version-1 envelope with
+seq equal to the last committed global sequence and event fields exactly
+`type="snapshot"`, `clock`, and `count`. Count is an integer from zero through
+seq. Exactly count checksummed records follow with that same seq and event
+fields `type="snapshot_job"`, `id`, `payload`, `delivery`. Delivery contains
+state, attempts, max_attempts, token and expires_at. Records preserve enqueue
+order. Each line retains the existing 131,072-byte bound; snapshot total size
+is unbounded with total retained jobs. Normal events after the checkpoint
+start at seq+1. Repeated compaction never consumes a sequence number.
+
+Recovery validates the complete checkpoint before installing its state:
+strict fields, checksums, IDs/payload limits, unique IDs, integer clock/counts,
+attempt caps and state/lease consistency. Active tokens are unique canonical
+`lease:N` values from 1 through the saved sequence. Expired leases may remain
+leased until a claim sweeps them; compaction never advances time. Terminal
+jobs remain permanently for idempotency. Incomplete snapshot records are
+rejected without truncation; only a subsequent unterminated event may be
+repaired under the existing tail contract. This detects accidental corruption,
+not malicious edits, and does not authenticate historical transitions.
+
+While holding the unchanged directory lock, compact creates a mode-0600
+`.compact-*` file in the same directory, streams the marker/header/jobs with
+complete-write handling, fsyncs the file, calls atomic `os.replace` onto
+`journal.jsonl`, and fsyncs the queue directory. Only then does it switch the
+open append handle to that inode and close the old handle. Every I/O error
+poisons the instance, including an ambiguous replace or directory-fsync error;
+reopen reconciles the visible complete file. Before replacement, the original
+journal is untouched. After replacement, recovery sees the checkpoint. Temp
+files are never candidates for replay; normal errors attempt cleanup, abrupt
+exit may leave orphans. The lock file is never replaced.
+
+Tests inject creation, short/partial/zero writes, file-fsync, replacement and
+directory-fsync failures, including replacement that took effect then raised.
+Subprocesses exit before/after file fsync, before/after replacement, after
+directory fsync and after success; reopen checks durable ack, ready jobs,
+clock and token continuity. Seeded independent state-model traces compact
+periodically alongside restarts. These are process-crash and syscall-failure
+tests on the executing filesystem, not a proof of disk power-loss behavior.
+Atomic replacement and directory fsync must be honored by a private local
+macOS/Linux filesystem. No network filesystem or hardware guarantee is added.

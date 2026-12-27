@@ -6,14 +6,16 @@ import hashlib
 import json
 import math
 import os
+import tempfile
 from pathlib import Path
 
-from leasequeue.delivery import DEFAULT_ATTEMPTS, MAX_ATTEMPTS, DeliveryState, QueueError, integer
+from leasequeue.delivery import DEFAULT_ATTEMPTS, MAX_ATTEMPTS, MAX_TIME, DeliveryState, QueueError, integer
 
 
 MAX_PAYLOAD_BYTES = 65536
 MAX_RECORD_BYTES = 131072
 MAX_DEPTH = 32
+SNAPSHOT_MAGIC = b"LEASEQUEUE SNAPSHOT 1\n"
 
 
 class DurabilityError(QueueError):
@@ -86,6 +88,29 @@ def _record(sequence, event):
     return _canonical(envelope) + b"\n"
 
 
+def _entry(line):
+    entry = parse_json(line.decode("utf-8"))
+    if type(entry) is not dict or set(entry) != {"v", "seq", "event", "checksum"}:
+        raise QueueError("invalid journal envelope")
+    if type(entry["v"]) is not int or entry["v"] != 1:
+        raise QueueError("unsupported journal version")
+    if type(entry["event"]) is not dict:
+        raise QueueError("invalid journal event")
+    body = {key: entry[key] for key in ("v", "seq", "event")}
+    if entry["checksum"] != hashlib.sha256(_canonical(body)).hexdigest():
+        raise QueueError("journal checksum mismatch")
+    return entry
+
+
+def _write_all(fd, data):
+    remaining = memoryview(data)
+    while remaining:
+        written = os.write(fd, remaining)
+        if written <= 0:
+            raise OSError("journal write made no progress")
+        remaining = remaining[written:]
+
+
 def _sync_directory(path):
     fd = os.open(str(path), os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -136,6 +161,20 @@ class Queue:
                 break
             if len(line) > MAX_RECORD_BYTES:
                 raise QueueError("journal record exceeds maximum size")
+            if offset == 0 and (line.startswith(b"LEASEQUEUE") or SNAPSHOT_MAGIC.startswith(line)):
+                if line != SNAPSHOT_MAGIC:
+                    raise QueueError("invalid snapshot marker")
+                line = self._file.readline(MAX_RECORD_BYTES + 1)
+                if len(line) > MAX_RECORD_BYTES or not line.endswith(b"\n"):
+                    raise QueueError("incomplete or oversized snapshot header")
+                try:
+                    header = _entry(line)
+                    if header["event"].get("type") != "snapshot":
+                        raise QueueError("invalid snapshot header")
+                    self._restore(header)
+                except (ValueError, UnicodeError, RecursionError) as exc:
+                    raise QueueError("invalid snapshot") from exc
+                continue
             if not line.endswith(b"\n"):
                 # Only an unterminated final record can be discarded. Validate
                 # every preceding record before touching the file.
@@ -144,17 +183,9 @@ class Queue:
                 os.fsync(self._file.fileno())
                 break
             try:
-                entry = parse_json(line.decode("utf-8"))
-                if type(entry) is not dict or set(entry) != {"v", "seq", "event", "checksum"}:
-                    raise QueueError("invalid journal envelope")
-                if type(entry["v"]) is not int or entry["v"] != 1:
-                    raise QueueError("unsupported journal version")
+                entry = _entry(line)
                 if type(entry["seq"]) is not int or entry["seq"] != self.sequence + 1:
                     raise QueueError("journal sequence is not contiguous")
-                body = {key: entry[key] for key in ("v", "seq", "event")}
-                expected = hashlib.sha256(_canonical(body)).hexdigest()
-                if entry["checksum"] != expected:
-                    raise QueueError("journal checksum mismatch")
                 event = entry["event"]
                 prepared = self._prepare(event, entry["seq"])
                 self._apply(event, prepared)
@@ -164,6 +195,103 @@ class Queue:
         # Reconcile complete records left by an uncertain previous fsync before
         # allowing an idempotent retry to report a durable existing job.
         os.fsync(self._file.fileno())
+
+    def _restore(self, header):
+        """Load a complete checkpoint before replaying subsequent transitions."""
+        event = header["event"]
+        sequence = header["seq"]
+        if (set(event) != {"type", "clock", "count"}
+                or type(sequence) is not int or sequence < 0):
+            raise QueueError("invalid snapshot header")
+        integer(event["clock"], "snapshot clock", 0, MAX_TIME)
+        integer(event["count"], "snapshot count", 0, sequence)
+        jobs = {}
+        delivery = DeliveryState()
+        tokens = set()
+        for _ in range(event["count"]):
+            line = self._file.readline(MAX_RECORD_BYTES + 1)
+            if len(line) > MAX_RECORD_BYTES or not line.endswith(b"\n"):
+                raise QueueError("incomplete or oversized snapshot")
+            entry = _entry(line)
+            item = entry["event"]
+            if (type(entry["seq"]) is not int or entry["seq"] != sequence
+                    or set(item) != {"type", "id", "payload", "delivery"}
+                    or item["type"] != "snapshot_job"):
+                raise QueueError("invalid snapshot job")
+            _validated(item["id"], item["payload"])
+            if item["id"] in jobs:
+                raise QueueError("duplicate snapshot ID")
+            state = item["delivery"]
+            if (type(state) is not dict or set(state) != {
+                    "state", "attempts", "max_attempts", "token", "expires_at"}):
+                raise QueueError("invalid snapshot delivery")
+            cap = integer(state["max_attempts"], "max_attempts", 1, MAX_ATTEMPTS)
+            attempts = integer(state["attempts"], "attempts", 0, cap)
+            kind = state["state"]
+            if type(kind) is not str or kind not in ("ready", "leased", "done", "dead"):
+                raise QueueError("invalid snapshot state")
+            if ((kind == "ready" and attempts >= cap)
+                    or (kind in ("leased", "done") and attempts == 0)
+                    or (kind == "dead" and attempts != cap)):
+                raise QueueError("invalid snapshot attempts")
+            if kind == "leased":
+                token = state["token"]
+                if type(token) is not str or not token.startswith("lease:"):
+                    raise QueueError("invalid snapshot token")
+                number = token[6:]
+                if (not number.isascii() or not number.isdecimal()
+                        or len(number) > len(str(sequence))):
+                    raise QueueError("invalid snapshot token")
+                value = int(number)
+                if value < 1 or value > sequence or number != str(value) or token in tokens:
+                    raise QueueError("invalid snapshot token")
+                tokens.add(token)
+                integer(state["expires_at"], "expires_at", 1, MAX_TIME)
+            elif state["token"] is not None or state["expires_at"] is not None:
+                raise QueueError("inactive snapshot lease metadata")
+            jobs[item["id"]] = item["payload"]
+            delivery.jobs[item["id"]] = state
+        delivery.now = event["clock"]
+        self._jobs, self._delivery, self.sequence = jobs, delivery, sequence
+
+    def compact(self):
+        """Atomically replace the journal with a checkpoint; preserve all IDs."""
+        self._check_open()
+        temporary = None
+        replacement = None
+        try:
+            fd, temporary = tempfile.mkstemp(prefix=".compact-", dir=self.directory)
+            replacement = os.fdopen(fd, "r+b", buffering=0)
+            header = {"type": "snapshot", "clock": self._delivery.now,
+                      "count": len(self._jobs)}
+            _write_all(fd, SNAPSHOT_MAGIC)
+            _write_all(fd, _record(self.sequence, header))
+            for job_id, payload in self._jobs.items():
+                event = {"type": "snapshot_job", "id": job_id, "payload": payload,
+                         "delivery": self._delivery.jobs[job_id]}
+                record = _record(self.sequence, event)
+                if len(record) > MAX_RECORD_BYTES:
+                    raise OSError("snapshot record exceeds maximum size")
+                _write_all(fd, record)
+            os.fsync(fd)
+            os.replace(temporary, self.directory / "journal.jsonl")
+            temporary = None
+            _sync_directory(self.directory)
+            previous = self._file
+            self._file = replacement
+            replacement = None
+            previous.close()
+        except OSError as exc:
+            self._poisoned = True
+            raise DurabilityError("compaction outcome uncertain; close and reopen") from exc
+        finally:
+            if replacement is not None:
+                replacement.close()
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass  # An orphan is never selected during recovery.
 
     def _check_open(self):
         if self._file is None:
@@ -199,12 +327,7 @@ class Queue:
         if len(record) > MAX_RECORD_BYTES:
             raise QueueError("journal record exceeds maximum size")
         try:
-            remaining = memoryview(record)
-            while remaining:
-                written = os.write(self._file.fileno(), remaining)
-                if written <= 0:
-                    raise OSError("journal write made no progress")
-                remaining = remaining[written:]
+            _write_all(self._file.fileno(), record)
             os.fsync(self._file.fileno())
         except OSError as exc:
             self._poisoned = True
