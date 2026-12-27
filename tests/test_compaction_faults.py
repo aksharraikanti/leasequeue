@@ -35,7 +35,7 @@ class CompactionFailureTests(unittest.TestCase):
         with Queue(self.path) as q:
             self.assertEqual([j["state"] for j in q.jobs()], ["done", "done"])
 
-    def test_injected_creation_write_fsync_replace_directory_and_close_failures(self):
+    def test_injected_creation_write_fsync_replace_and_directory_failures(self):
         for stage in ("create", "write", "zero", "partial", "file_fsync", "replace",
                       "after_replace", "directory_fsync"):
             self.journal.write_bytes(self.original)

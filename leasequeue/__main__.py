@@ -11,7 +11,7 @@ def main():
     parser = argparse.ArgumentParser(prog="leasequeue")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("init", "list", "enqueue", "claim", "ack", "retry", "dead"):
+    for name in ("init", "list", "enqueue", "claim", "ack", "retry", "dead", "compact"):
         command = commands.add_parser(name)
         command.add_argument("directory")
         if name == "enqueue":
@@ -49,6 +49,9 @@ def main():
             elif args.command in ("ack", "retry"):
                 getattr(queue, args.command)(args.job_id, args.token, args.now)
                 result = {"sequence": queue.sequence, "id": args.job_id}
+            elif args.command == "compact":
+                queue.compact()
+                result = {"sequence": queue.sequence}
             elif args.command == "dead":
                 result = {"sequence": queue.sequence, "clock": queue.clock,
                           "jobs": queue.dead_letters()}

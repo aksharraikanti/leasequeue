@@ -4,7 +4,7 @@
 
 - [x] Specify journal format and state machine; implement validated enqueue/idempotency, exclusive directory lock, append/fsync and replay with torn-tail/corruption tests and CLI round trips.
 - [x] Implement deterministic claim leases, expiry, acknowledgment tokens, retry/attempt caps and dead-letter inspection; independent state-model tests and stale-token/failure boundaries.
-- [ ] Implement atomic snapshot compaction and recovery across replacement boundaries; subprocess crash/restart and injected write/fsync/replace failure tests; document durability and platform limits.
+- [x] Implement atomic snapshot compaction and recovery across replacement boundaries; subprocess crash/restart and injected write/fsync/replace failure tests; document durability and platform limits.
 - [ ] Publish dependency-free restart/lease demo, retained exact outputs, architecture and reproducible bounded journal replay/compaction measurements; complete evidence-backed v1.0.0 review.
 
 ## Release criteria
@@ -49,11 +49,29 @@
   subprocesses. README and architecture document time, token, retry and failure
   semantics. Controller offline tests and required CI gate publication.
 
+## Milestone 3 acceptance evidence
+
+- `Queue.compact()` streams bounded checksummed checkpoint records to a private
+  same-directory file, fsyncs, replaces the one recovery source atomically,
+  fsyncs the directory and switches the append handle. Sequence, clock, FIFO
+  order, terminal IDs, payloads and lease tokens survive repeated compaction.
+- `tests/test_compaction.py` checks all states, exact payload bounds, append
+  after replacement, empty/repeated checkpoints, independent format fixtures,
+  strict malformed/truncated snapshot rejection and later torn-tail repair.
+- `tests/test_compaction_faults.py` injects creation/write/fsync/replace failures
+  and abrupt subprocess exits across replacement boundaries; recovery checks
+  durable acknowledgments, clock, token continuity and lock release.
+- The independent 24x100 state-model traces now compact every seven operations
+  and restart every eleven. CLI tests compact between claim, expiry and ack,
+  retain terminal idempotency and reject stale tokens after restart.
+- README and architecture explain format compatibility, temporary space,
+  uncertain outcomes, orphan handling and macOS/Linux fsync limits. Controller
+  offline tests and required CI gate this increment; no power-loss claim.
+
 ## Remaining work and release blockers
 
-Milestones 3-4 remain: atomic compaction with snapshot/journal replacement and
-crash/fault boundaries; a complete dependency-free lease/restart demo, retained
-outputs and reproducible replay/compaction measurements. Journal growth, total
-jobs and in-memory state remain unbounded; inspection/replay and lease selection
-scan state. No release readiness, power-loss simulation or v1.0.0 evidence is
-asserted. No protocol for concurrent workers or external exactly-once effects.
+Milestone 4 remains: a complete dependency-free lease/restart demo, retained
+outputs and reproducible replay/compaction measurements, followed by release
+review. Total jobs and in-memory state remain unbounded; lease selection scans
+state. No release readiness, hardware power-loss simulation or v1.0.0 evidence
+is asserted. No concurrent worker protocol or external exactly-once effects.
