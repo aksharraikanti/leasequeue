@@ -68,10 +68,28 @@
   uncertain outcomes, orphan handling and macOS/Linux fsync limits. Controller
   offline tests and required CI gate this increment; no power-loss claim.
 
+## Milestone 4 implemented slice
+
+- `examples/restart_demo.py` drives fresh CLI processes through compaction,
+  restart, expiry/redelivery, stale acknowledgment rejection, durable ack,
+  dead letters and terminal idempotency; it cleans up its private queue.
+- `examples/restart-expected.json` retains the exact deterministic transcript.
+  `tests/test_examples.py` invokes the demo from outside the checkout and
+  compares every command, exit, result and expected error to that fixture.
+- `examples/replay_benchmark.py` measures real bounded replay/compaction with
+  per-sample state checks, raw nanoseconds/byte counts, environment and source
+  hashes. Tests run a fixed small profile, emit complete raw reports to the
+  controller/CI test log, cover tiny journals and reject out-of-bound work.
+- README documents fresh-checkout commands. MEASUREMENTS.md specifies event
+  counts, timer boundaries, cache/fsync limits, raw retention and interpretation.
+  Controller sandbox tests and required CI gate this increment.
+
 ## Remaining work and release blockers
 
-Milestone 4 remains: a complete dependency-free lease/restart demo, retained
-outputs and reproducible replay/compaction measurements, followed by release
-review. Total jobs and in-memory state remain unbounded; lease selection scans
-state. No release readiness, hardware power-loss simulation or v1.0.0 evidence
-is asserted. No concurrent worker protocol or external exactly-once effects.
+Milestone 4 remains unchecked until actual measurement samples are retrieved
+from the controller/CI logs, reviewed and published with source/workflow
+provenance and interpretation, and the final lifecycle review is complete.
+No measured speed claim or release readiness is asserted by this increment.
+Total retained jobs and in-memory state remain unbounded; lease selection scans
+state. No hardware power-loss simulation or v1.0.0 evidence is asserted.
+No concurrent worker protocol or external exactly-once effects.

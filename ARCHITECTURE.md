@@ -156,3 +156,18 @@ periodically alongside restarts. These are process-crash and syscall-failure
 tests on the executing filesystem, not a proof of disk power-loss behavior.
 Atomic replacement and directory fsync must be honored by a private local
 macOS/Linux filesystem. No network filesystem or hardware guarantee is added.
+
+## Demonstration and measurement boundary
+
+The dependency-free restart demo uses the public CLI in a new process for each
+operation. A retained exact transcript and integration test cover live-lease
+compaction, expiry/redelivery, stale-token rejection, acknowledgment, dead
+letters and terminal idempotency. It complements rather than replaces the
+abrupt-exit and injected-syscall-failure tests.
+
+The bounded replay/compaction workload retains done-job IDs while varying the
+amount of empty-claim history. It validates complete state after each measured
+reopen and compaction. Raw samples and source/environment metadata are emitted
+without a performance pass/fail threshold. See MEASUREMENTS.md for timer
+boundaries and filesystem/cache limits. Retaining and reviewing actual reports
+and all lifecycle evidence remains a release gate.
