@@ -1,0 +1,285 @@
+{
+  "format": 1,
+  "steps": [
+    {
+      "command": [
+        "enqueue",
+        "QUEUE",
+        "report",
+        "{\"task\":\"report\"}",
+        "--max-attempts",
+        "2"
+      ],
+      "exit": 0,
+      "result": {
+        "created": true,
+        "id": "report"
+      }
+    },
+    {
+      "command": [
+        "claim",
+        "QUEUE",
+        "--now",
+        "10",
+        "--lease-seconds",
+        "5"
+      ],
+      "exit": 0,
+      "result": {
+        "job": {
+          "attempts": 1,
+          "expires_at": 15,
+          "id": "report",
+          "max_attempts": 2,
+          "payload": {
+            "task": "report"
+          },
+          "state": "leased",
+          "token": "lease:2"
+        },
+        "sequence": 2
+      }
+    },
+    {
+      "command": [
+        "compact",
+        "QUEUE"
+      ],
+      "exit": 0,
+      "result": {
+        "sequence": 2
+      }
+    },
+    {
+      "command": [
+        "list",
+        "QUEUE",
+        "--details"
+      ],
+      "exit": 0,
+      "result": {
+        "jobs": [
+          {
+            "attempts": 1,
+            "expires_at": 15,
+            "id": "report",
+            "max_attempts": 2,
+            "payload": {
+              "task": "report"
+            },
+            "state": "leased",
+            "token": "lease:2"
+          }
+        ],
+        "sequence": 2
+      }
+    },
+    {
+      "command": [
+        "claim",
+        "QUEUE",
+        "--now",
+        "15",
+        "--lease-seconds",
+        "5"
+      ],
+      "exit": 0,
+      "result": {
+        "job": {
+          "attempts": 2,
+          "expires_at": 20,
+          "id": "report",
+          "max_attempts": 2,
+          "payload": {
+            "task": "report"
+          },
+          "state": "leased",
+          "token": "lease:3"
+        },
+        "sequence": 3
+      }
+    },
+    {
+      "command": [
+        "ack",
+        "QUEUE",
+        "report",
+        "lease:2",
+        "--now",
+        "15"
+      ],
+      "error": "leasequeue: lease token is stale or lease has expired",
+      "exit": 2
+    },
+    {
+      "command": [
+        "ack",
+        "QUEUE",
+        "report",
+        "lease:3",
+        "--now",
+        "16"
+      ],
+      "exit": 0,
+      "result": {
+        "id": "report",
+        "sequence": 4
+      }
+    },
+    {
+      "command": [
+        "enqueue",
+        "QUEUE",
+        "poison",
+        "{\"task\":\"fail\"}",
+        "--max-attempts",
+        "1"
+      ],
+      "exit": 0,
+      "result": {
+        "created": true,
+        "id": "poison"
+      }
+    },
+    {
+      "command": [
+        "claim",
+        "QUEUE",
+        "--now",
+        "16",
+        "--lease-seconds",
+        "1"
+      ],
+      "exit": 0,
+      "result": {
+        "job": {
+          "attempts": 1,
+          "expires_at": 17,
+          "id": "poison",
+          "max_attempts": 1,
+          "payload": {
+            "task": "fail"
+          },
+          "state": "leased",
+          "token": "lease:6"
+        },
+        "sequence": 6
+      }
+    },
+    {
+      "command": [
+        "retry",
+        "QUEUE",
+        "poison",
+        "lease:6",
+        "--now",
+        "16"
+      ],
+      "exit": 0,
+      "result": {
+        "id": "poison",
+        "sequence": 7
+      }
+    },
+    {
+      "command": [
+        "compact",
+        "QUEUE"
+      ],
+      "exit": 0,
+      "result": {
+        "sequence": 7
+      }
+    },
+    {
+      "command": [
+        "dead",
+        "QUEUE"
+      ],
+      "exit": 0,
+      "result": {
+        "clock": 16,
+        "jobs": [
+          {
+            "attempts": 1,
+            "expires_at": null,
+            "id": "poison",
+            "max_attempts": 1,
+            "payload": {
+              "task": "fail"
+            },
+            "state": "dead",
+            "token": null
+          }
+        ],
+        "sequence": 7
+      }
+    },
+    {
+      "command": [
+        "enqueue",
+        "QUEUE",
+        "report",
+        "{\"task\":\"report\"}",
+        "--max-attempts",
+        "2"
+      ],
+      "exit": 0,
+      "result": {
+        "created": false,
+        "id": "report"
+      }
+    },
+    {
+      "command": [
+        "claim",
+        "QUEUE",
+        "--now",
+        "100",
+        "--lease-seconds",
+        "1"
+      ],
+      "exit": 0,
+      "result": {
+        "job": null,
+        "sequence": 8
+      }
+    },
+    {
+      "command": [
+        "list",
+        "QUEUE",
+        "--details"
+      ],
+      "exit": 0,
+      "result": {
+        "jobs": [
+          {
+            "attempts": 2,
+            "expires_at": null,
+            "id": "report",
+            "max_attempts": 2,
+            "payload": {
+              "task": "report"
+            },
+            "state": "done",
+            "token": null
+          },
+          {
+            "attempts": 1,
+            "expires_at": null,
+            "id": "poison",
+            "max_attempts": 1,
+            "payload": {
+              "task": "fail"
+            },
+            "state": "dead",
+            "token": null
+          }
+        ],
+        "sequence": 8
+      }
+    }
+  ]
+}
