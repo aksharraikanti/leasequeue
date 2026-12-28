@@ -1,10 +1,10 @@
 # LeaseQueue
 
 A Python 3.9+ standard-library local durable job queue for macOS and Linux.
-Milestones 1-3 provide durable idempotent enqueue, strict journal replay,
+The queue provides durable idempotent enqueue, strict journal replay,
 exclusive directory ownership, deterministic leases, acknowledgment, bounded
-retries, dead letters and atomic snapshot compaction. The release demo and
-measurements remain planned; this is an unreleased local worker queue.
+retries, dead letters and atomic snapshot compaction. A reproducible CLI demo and bounded measurement tool are included. Raw
+measurement publication and final release review remain; this is unreleased.
 
 From a fresh checkout, with Python available and no dependency installation:
 
@@ -139,3 +139,26 @@ Do not remove `lock` or `journal.jsonl`. A truncated snapshot is corruption and
 fails open; only an incomplete later event tail is discarded. Older releases
 without snapshot support reject compacted journals, so do not downgrade a
 compacted queue. See the architecture for exact format and platform limits.
+
+## Automated restart demo
+
+From the checkout, no dependency installation or existing queue required:
+
+```sh
+python3 -B examples/restart_demo.py > demo.json
+python3 -B -m unittest discover -s tests -v
+```
+
+Every demo operation invokes the public CLI in a new process against a private
+temporary queue that is cleaned up afterward. The transcript uses `QUEUE` in
+place of its random path and matches
+[examples/restart-expected.json](examples/restart-expected.json) exactly. It
+shows lease expiry and redelivery, compaction of a live lease, stale-token
+rejection with unchanged journal bytes, durable acknowledgment, final-attempt
+retry to a dead letter, terminal enqueue idempotency and no later delivery.
+Tokens shown in the transcript apply to this fresh demo only. This demonstrates
+process restarts; injected abrupt crashes remain covered by the failure suite.
+
+[MEASUREMENTS.md](MEASUREMENTS.md) gives the bounded replay/compaction command,
+raw report schema, workload, environment fields, timing boundaries and limits.
+Performance claims and release readiness wait for reviewed retained samples.
