@@ -5,7 +5,7 @@
 - [x] Specify journal format and state machine; implement validated enqueue/idempotency, exclusive directory lock, append/fsync and replay with torn-tail/corruption tests and CLI round trips.
 - [x] Implement deterministic claim leases, expiry, acknowledgment tokens, retry/attempt caps and dead-letter inspection; independent state-model tests and stale-token/failure boundaries.
 - [x] Implement atomic snapshot compaction and recovery across replacement boundaries; subprocess crash/restart and injected write/fsync/replace failure tests; document durability and platform limits.
-- [ ] Publish dependency-free restart/lease demo, retained exact outputs, architecture and reproducible bounded journal replay/compaction measurements; complete evidence-backed v1.0.0 review.
+- [x] Publish dependency-free restart/lease demo, retained exact outputs, architecture and reproducible bounded journal replay/compaction measurements; complete evidence-backed v1.0.0 review.
 
 ## Release criteria
 
@@ -68,7 +68,7 @@
   uncertain outcomes, orphan handling and macOS/Linux fsync limits. Controller
   offline tests and required CI gate this increment; no power-loss claim.
 
-## Milestone 4 implemented slice
+## Milestone 4 acceptance evidence
 
 - `examples/restart_demo.py` drives fresh CLI processes through compaction,
   restart, expiry/redelivery, stale acknowledgment rejection, durable ack,
@@ -84,12 +84,23 @@
   counts, timer boundaries, cache/fsync limits, raw retention and interpretation.
   Controller sandbox tests and required CI gate this increment.
 
-## Remaining work and release blockers
+- `measurements/2026-12-28-ci.json` retains all three actual CI samples with
+  environment, implementation digests, source head and workflow provenance.
+  MEASUREMENTS.md publishes every interval and byte count with qualified
+  interpretation; no portable speed, throughput or power-loss claim follows.
+- RELEASE.md records the architecture, failure/model/CLI/demo coverage,
+  reproducible setup and scope review. Version metadata is 1.0.0. The release
+  controller must rerun offline tests, require exact-head green CI, validate
+  the merged tree and publish an unused tag before recording completion.
 
-Milestone 4 remains unchecked until actual measurement samples are retrieved
-from the controller/CI logs, reviewed and published with source/workflow
-provenance and interpretation, and the final lifecycle review is complete.
-No measured speed claim or release readiness is asserted by this increment.
+## Release assessment and limits
+
+No release-blocking defect identified in the frozen local single-owner scope.
+The prior implementation CI passed all 56 tests; the release change remains
+subject to the controller's full tests and publication gates. Release existence
+must be verified from its published tag, not inferred from this roadmap.
 Total retained jobs and in-memory state remain unbounded; lease selection scans
-state. No hardware power-loss simulation or v1.0.0 evidence is asserted.
-No concurrent worker protocol or external exactly-once effects.
+state. Compaction retains terminal IDs, needs temporary space and may enlarge
+small journals. No hardware power-loss simulation, concurrent worker protocol,
+network service or external exactly-once effects. See RELEASE.md and the
+architecture for the full uncertainty, filesystem, timing and ownership limits.

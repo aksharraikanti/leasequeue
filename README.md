@@ -3,8 +3,9 @@
 A Python 3.9+ standard-library local durable job queue for macOS and Linux.
 The queue provides durable idempotent enqueue, strict journal replay,
 exclusive directory ownership, deterministic leases, acknowledgment, bounded
-retries, dead letters and atomic snapshot compaction. A reproducible CLI demo and bounded measurement tool are included. Raw
-measurement publication and final release review remain; this is unreleased.
+retries, dead letters and atomic snapshot compaction. A reproducible CLI demo, exact retained transcript, bounded measurement tool
+and reviewed raw CI samples are included. See [RELEASE.md](RELEASE.md) for the
+v1.0.0 scope, evidence and publication gates.
 
 From a fresh checkout, with Python available and no dependency installation:
 
@@ -48,7 +49,7 @@ Complete corruption and unsupported formats fail without discarding records.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) for the exact journal/state format,
 failure contract and platform limitations, and [ROADMAP.md](ROADMAP.md) for
-remaining acceptance criteria. Tests cover deterministic input boundaries,
+milestone acceptance evidence. Tests cover deterministic input boundaries,
 short/partial writes, fsync uncertainty, strict replay, process exit/restart,
 lock exclusion and CLI errors. They do not simulate hardware power loss.
 Total job count and memory remain unbounded; compact explicitly to discard
@@ -161,4 +162,6 @@ process restarts; injected abrupt crashes remain covered by the failure suite.
 
 [MEASUREMENTS.md](MEASUREMENTS.md) gives the bounded replay/compaction command,
 raw report schema, workload, environment fields, timing boundaries and limits.
-Performance claims and release readiness wait for reviewed retained samples.
+The complete [retained report](measurements/2026-12-28-ci.json) includes all
+three actual CI samples and provenance. Shared-CI timing describes this small
+workload only; no portable speed or worker-throughput guarantee is implied.
