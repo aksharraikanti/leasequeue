@@ -169,5 +169,6 @@ The bounded replay/compaction workload retains done-job IDs while varying the
 amount of empty-claim history. It validates complete state after each measured
 reopen and compaction. Raw samples and source/environment metadata are emitted
 without a performance pass/fail threshold. See MEASUREMENTS.md for timer
-boundaries and filesystem/cache limits. Retaining and reviewing actual reports
-and all lifecycle evidence remains a release gate.
+boundaries and filesystem/cache limits. The complete retained report and qualified interpretation are published there;
+RELEASE.md maps the reviewed lifecycle evidence. Controller tests, exact-head
+CI, merged-tree validation and tag publication remain mechanical release gates.
