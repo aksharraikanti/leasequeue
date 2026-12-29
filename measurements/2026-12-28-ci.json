@@ -1,0 +1,66 @@
+{
+  "provenance": {
+    "head": "6dfc1f047c535c458afaa4c13567655743063c80",
+    "job": 161892658389,
+    "merged": "6c7aa6881c4a7f80df3f5d928c128dda4d17e198",
+    "pr": 4,
+    "repo": "aksharraikanti/leasequeue",
+    "scope": "small CI profile, warm cache; untrusted output reviewed as data",
+    "tested_merge": "f3a4a9f456cbb1803fa48b3b61305c2e1449a515",
+    "workflow_url": "https://github.com/aksharraikanti/leasequeue/actions/runs/52343518137"
+  },
+  "report": {
+    "environment": {
+      "implementation": "CPython",
+      "machine": "x86_64",
+      "python": "3.12.3",
+      "release": "7.0.0-1020-azure",
+      "system": "Linux",
+      "timer": "clock_gettime(CLOCK_MONOTONIC)",
+      "timer_resolution_seconds": 1e-09
+    },
+    "format": 1,
+    "parameters": {
+      "history": 320,
+      "jobs": 32,
+      "samples": 3
+    },
+    "samples": [
+      {
+        "clock": 64,
+        "compact_ns": 1900511,
+        "journal_after_bytes": 8276,
+        "journal_before_bytes": 71170,
+        "replay_after_ns": 8602941,
+        "replay_before_ns": 70573417,
+        "sample": 0,
+        "sequence": 416
+      },
+      {
+        "clock": 64,
+        "compact_ns": 1611197,
+        "journal_after_bytes": 8276,
+        "journal_before_bytes": 71170,
+        "replay_after_ns": 8737965,
+        "replay_before_ns": 70224701,
+        "sample": 1,
+        "sequence": 416
+      },
+      {
+        "clock": 64,
+        "compact_ns": 5095946,
+        "journal_after_bytes": 8276,
+        "journal_before_bytes": 71170,
+        "replay_after_ns": 8621697,
+        "replay_before_ns": 71401804,
+        "sample": 2,
+        "sequence": 416
+      }
+    ],
+    "source_sha256": {
+      "examples/replay_benchmark.py": "d6435bdcd393ddd43e9ddb6f59c3eb5aa708852bb2e71155af97d9f507fee450",
+      "leasequeue/delivery.py": "33abe13aa778520d597051a5e883852676ac1eaa93615a174754b7ddb35e3a2f",
+      "leasequeue/storage.py": "1063cf4a05ceb682483e32dd138ec988f1df98f0e83c3dbdc19baa176cb5cb81"
+    }
+  }
+}

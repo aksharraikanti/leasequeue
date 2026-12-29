@@ -59,10 +59,45 @@ three samples) and emits its full actual report as one
 event counts, deterministic byte sizes and bounded inputs; they impose no
 timing ratio or latency threshold. Run larger profiles separately when useful.
 
-## Evidence status
+## Retained CI measurements
 
-The measurement tool and protocol are implemented. Actual controller/CI reports
-must be retrieved, reviewed and published with their commit, workflow URL and
-interpretation in a subsequent reviewed increment. No raw timing samples are
-invented or retained in this source tree yet. This remaining publication and
-the final lifecycle review block v1.0.0 release readiness.
+[Complete raw report](measurements/2026-12-28-ci.json), including every sample,
+environment, source hashes and provenance, comes from the required
+[Portfolio offline suite](https://github.com/aksharraikanti/leasequeue/actions/runs/52343518137),
+job 161892658389. The tested head was
+`6dfc1f047c535c458afaa4c13567655743063c80`, synthetic merge
+`f3a4a9f456cbb1803fa48b3b61305c2e1449a515`, subsequently merged as
+`6c7aa6881c4a7f80df3f5d928c128dda4d17e198`. All three implementation hashes
+match the reviewed source. The structured project output was reviewed as data;
+the workflow association and successful state checks support this evidence.
+No sample was discarded.
+
+The small profile retains 32 done jobs after 320 empty-claim history events:
+416 pre-compaction records, sequence 416, logical clock 64. Environment:
+CPython 3.12.3, Linux x86_64, kernel 7.0.0-1020-azure, monotonic perf_counter.
+The timer reports 1 ns resolution; that does not establish timing precision.
+
+| Sample | Replay before ms | Compact ms | Replay after ms | Bytes before | Bytes after |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 70.573417 | 1.900511 | 8.602941 | 71170 | 8276 |
+| 1 | 70.224701 | 1.611197 | 8.737965 | 71170 | 8276 |
+| 2 | 71.401804 | 5.095946 | 8.621697 | 71170 | 8276 |
+
+For this small history-heavy, warm-cache workload, removing empty-claim history
+reduced bytes from 71,170 to 8,276 and observed replay intervals from
+70.225-71.402 ms to 8.603-8.738 ms. Compaction took 1.611-5.096 ms. Every sample
+retained the complete detailed state, clock and sequence. These are observed
+shared-CI intervals, not portable latency or throughput promises. Opening
+fsync calls are included in replay; state comparison and close are excluded.
+Compaction includes replacement plus file/directory fsync.
+
+No cache flushing, competing-I/O isolation, storage/mount characterization or
+hardware power-loss simulation occurred. The report identifies OS/runtime and
+source, not disk hardware. All terminal IDs remain, memory and job scans still
+scale with retained jobs, and tiny journals may grow. Reproduce the small
+profile with `--jobs 32 --history 320 --samples 3`; fresh timing samples will
+vary. Larger profiles remain available under the documented event cap.
+
+See [RELEASE.md](RELEASE.md) for lifecycle evidence and remaining mechanical
+publication gates. The release controller reruns tests and validates the merged
+tree before publishing; these retained measurements alone grant no release.
